@@ -1717,7 +1717,7 @@ function buscarActualizacion(manual){
 window.onVersion = function(txt){
   if (!txt){ if (updManual) estadoUpd("Sin conexión. Intenta más tarde."); return; }
   let d; try { d = JSON.parse(txt); } catch(e){ if (updManual) estadoUpd("No se pudo leer la versión publicada."); return; }
-  if (numVer(d.version) > numVer(VERSION_APP)){
+  if (numVerP(d.version) > numVerP(VERSION_APP)){
     estadoUpd(`Hay una versión nueva: Ver. ${d.version}.`);
     const notas = (d.notas || []).map(n => `<li>${esc(n)}</li>`).join("");
     sheet(`<div class="grab"></div><div class="kick">Actualización disponible</div><h3>Hay una versión nueva: Ver. ${esc(d.version)}</h3>
