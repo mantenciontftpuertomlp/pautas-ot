@@ -1,6 +1,6 @@
 "use strict";
 /* Pauta Digital — interfaz de la app (Ver. 1.25) */
-const VERSION_APP = "Ver. 1.34";
+const VERSION_APP = "Ver. 1.34.1";
 const URL_SITIO = "https://mantenciontftpuertomlp.github.io/pautas-ot/";
 const TERMINOS_VER = 4; // 4: Pauta Digital, check list y formularios (Ver. 1.33) · 2: internet para buscar actualizaciones (Ver. 1.30) · 3: biblioteca de pautas y manejo de la información
 
@@ -49,7 +49,7 @@ function pedirFoto(cb, volver, conEtiqueta){
   $("#pfNo").onclick = fin;
 }
 async function fotoWeb(camara = true){
-  const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; if (camara) i.setAttribute("capture", "environment");
+  const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; if (camara) i.setAttribute("capture", "environment"); fijarInput(i);
   i.onchange = () => { const f = i.files[0]; if (!f) return; const url = URL.createObjectURL(f), im = new Image();
     im.onload = () => { const k = Math.min(1, 1600 / Math.max(im.width, im.height)), c = document.createElement("canvas"); c.width = Math.round(im.width*k); c.height = Math.round(im.height*k);
       c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url); if (window.__foto) window.__foto(c.toDataURL("image/jpeg", 0.85)); };
@@ -187,9 +187,18 @@ $("#homeList").addEventListener("click", e => {
     $("#mReset").onclick = () => { LS.del(stKey(name)); const mm = LS.get(metaKey(name)); if (mm){ mm.estado="pendiente"; mm.done=0; LS.set(metaKey(name), mm); } closeSheet(); renderHome(); };
   }
 });
+/* iPhone (Safari): el selector de archivos debe estar en la página o a veces se pierde el archivo elegido */
+function fijarInput(i){ document.querySelectorAll("input.tmp-file").forEach(x => x.remove()); i.className = "tmp-file"; i.style.display = "none"; document.body.appendChild(i); }
 $("#btnAbrir").onclick = () => {
   if (NATIVO) Android.elegirPdf();
-  else { const i = document.createElement("input"); i.type="file"; i.accept="application/pdf"; i.onchange = async () => { const f=i.files[0]; if(!f) return; memFiles[f.name] = { b64: await blobToB64(f), t: Date.now() }; await IDB.poner(f.name, memFiles[f.name]); window.onOtRecibida([f.name]); }; i.click(); }
+  else { const i = document.createElement("input"); i.type="file"; i.accept=".pdf,application/pdf"; fijarInput(i);
+    i.onchange = async () => { const f = i.files[0]; if (!f) return;
+      if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf"){ toast("Ese archivo no es un PDF"); return; }
+      busy(true, "Abriendo PDF…");
+      try { memFiles[f.name] = { b64: await blobToB64(f), t: Date.now() }; try { await IDB.poner(f.name, memFiles[f.name]); } catch(e){ console.warn(e); }
+        busy(false); window.onOtRecibida([f.name]); }
+      catch(e){ console.error(e); busy(false); toast("No se pudo abrir el PDF. Intenta de nuevo"); } };
+    i.click(); }
 };
 $("#btnAjustes").onclick = () => { show("scr-set"); renderSettings(); };
 
@@ -417,7 +426,7 @@ let ZIP_DESTINO = null;
 function elegirZip(destino){
   ZIP_DESTINO = destino || null;
   if (NATIVO){ Android.elegirZipBib(); return; }
-  const i = document.createElement("input"); i.type = "file"; i.accept = ".zip,application/zip,application/x-zip-compressed"; i.multiple = true;
+  const i = document.createElement("input"); i.type = "file"; i.accept = ".zip,application/zip,application/x-zip-compressed"; i.multiple = true; fijarInput(i);
   i.onchange = () => { const fs = [...i.files]; if (fs.length) procesarZips(fs, fs.map(f => f.name), ZIP_DESTINO); };
   i.click();
 }
@@ -824,7 +833,8 @@ async function editarFoto(src, onSave, onCancel, nueva, etiqueta){
   };
   redibujar();
   const pos = e => { const r = cv.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
-  cv.onpointerdown = e => { e.preventDefault(); cv.setPointerCapture(e.pointerId); actual = { t: tool, c: color, p: [pos(e)] }; redibujar(); };
+  lienzoTactil(cv);
+  cv.onpointerdown = e => { e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch(_){} actual = { t: tool, c: color, p: [pos(e)] }; redibujar(); };
   cv.onpointermove = e => { if (!actual) return; const q = pos(e); if (tool === "lapiz") actual.p.push(q); else actual.p[1] = q; redibujar(); };
   cv.onpointerup = cv.onpointercancel = () => { if (actual){ trazos.push(actual); actual = null; redibujar(); } };
   $$("[data-tool]").forEach(b => b.onclick = () => { tool = b.dataset.tool; $$("[data-tool]").forEach(x => x.classList.toggle("on", x === b)); });
@@ -1193,7 +1203,7 @@ function renderEnviarUI(){
     <div class="selmsg" id="selMsg"></div>
     <div class="grid2"><button class="btn" id="pdfBtn">Guardar PDF</button><button class="btn" id="otro">Otro medio</button></div>`;
   const msgSel = () => { const s1 = selEnvio(), n = OUTS.length;
-    $("#selMsg").textContent = s1.img && s1.pdf ? (NATIVO ? `Por WhatsApp va en 2 pasos: primero el PDF y luego ${n>1?`las ${n} imágenes`:"la imagen"}` : `Se envían ${n} ${n>1?"imágenes":"imagen"} y además 1 PDF`) : s1.img ? `Se envía${n>1?"n":""} ${n} ${n>1?"imágenes":"imagen"}` : "Se envía 1 PDF con todas las hojas y fotos"; };
+    $("#selMsg").textContent = s1.img && s1.pdf ? (true ? `Por WhatsApp va en 2 pasos: primero el PDF y luego ${n>1?`las ${n} imágenes`:"la imagen"}` : `Se envían ${n} ${n>1?"imágenes":"imagen"} y además 1 PDF`) : s1.img ? `Se envía${n>1?"n":""} ${n} ${n>1?"imágenes":"imagen"}` : "Se envía 1 PDF con todas las hojas y fotos"; };
   msgSel();
   $$("[data-sel]").forEach(b => b.onclick = () => {
     const s1 = Object.assign({}, selEnvio()), k = b.dataset.sel, otro = k === "img" ? "pdf" : "img";
@@ -1372,7 +1382,7 @@ function baseArchivo(){
 /* WhatsApp no acepta imágenes y PDF en un mismo envío (llega solo el texto): se manda en dos pasos */
 async function compartir(modo, solo){
   const sel = solo ? { img: solo === "img", pdf: solo === "pdf" } : selEnvio();
-  if (!solo && NATIVO && modo === "whatsapp" && sel.img && sel.pdf){
+  if (!solo && modo === "whatsapp" && sel.img && sel.pdf){
     await compartir(modo, "pdf");
     const n = OUTS.length;
     sheet(`<div class="grab"></div><h3>Paso 2 de 2</h3>
@@ -1393,7 +1403,22 @@ async function compartir(modo, solo){
       marcarEnviada();
     } else {
       const files = items.map(o => new File([o.blob], o.name, { type: o.mime }));
-      if (navigator.canShare && navigator.canShare({ files })){ await navigator.share({ files, text: textoEnvio() }); marcarEnviada(); }
+      if (navigator.canShare && navigator.canShare({ files })){
+        try { await navigator.share({ files, text: textoEnvio() }); marcarEnviada(); }
+        catch(e){
+          if (!e || e.name !== "NotAllowedError") throw e;
+          // iPhone (Safari): compartir solo se permite justo después de un toque; si armar los archivos tardó, se pide un toque más
+          busy(false);
+          await new Promise(res => {
+            sheet(`<div class="grab"></div><h3>Listo para enviar</h3>
+              <div class="m" style="margin:-4px 0 14px">${files.length > 1 ? files.length + " archivos preparados" : "Archivo preparado"}. Toca Enviar para elegir WhatsApp u otra app.</div>
+              <button class="btn big pri" id="shOk">Enviar</button><button class="btn big" id="shNo">Cancelar</button>`);
+            $("#shNo").onclick = () => { closeSheet(); res(); };
+            $("#shOk").onclick = () => { closeSheet();
+              navigator.share({ files, text: textoEnvio() }).then(() => marcarEnviada()).catch(er => { if (er && er.name !== "AbortError") toast("No se pudo compartir"); }).finally(res); };
+          });
+        }
+      }
       else { items.forEach(o => descargar(o.blob, o.name)); marcarEnviada(); }
     }
   } catch(e){ if (e && e.name !== "AbortError") toast("No se pudo compartir"); }
@@ -1438,17 +1463,23 @@ function openText(title, val, cb){
   setTimeout(() => $("#tT").focus(), 80);
   $("#tOk").onclick = () => { const v = $("#tT").value; closeSheet(); cb(v); };
 }
+/* iPhone (Safari): sin esto, a veces toma el trazo como intento de desplazar la ventana y lo corta */
+function lienzoTactil(c){ ["touchstart", "touchmove", "touchend"].forEach(t => c.addEventListener(t, e => { if (e.cancelable) e.preventDefault(); }, { passive: false })); }
 function openSignature(cb){
   sheet(`<div class="grab"></div><h3>Firma</h3><div style="font-size:13px;color:var(--muted)">Firma con el dedo dentro del recuadro.</div>
     <canvas class="pad" id="pad"></canvas>
     <div class="grid2"><button class="btn" id="padClr">Limpiar</button><button class="btn pri" id="padOk">Usar firma</button></div>`);
-  const c = $("#pad"), dpr = Math.max(1, window.devicePixelRatio || 1), r = c.getBoundingClientRect();
-  c.width = r.width*dpr; c.height = r.height*dpr;
-  const ctx = c.getContext("2d"); ctx.scale(dpr,dpr); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = COLOR.ink; ctx.lineWidth = 2.6;
+  const c = $("#pad"), dpr = Math.max(1, window.devicePixelRatio || 1), ctx = c.getContext("2d");
   let drawing = false, last = null, any = false;
+  // el tamaño se toma cuando el recuadro ya está dibujado en pantalla (al abrir la ventana a veces todavía mide 0)
+  const medir = () => { const r = c.getBoundingClientRect(), w = Math.round(r.width*dpr), h = Math.round(r.height*dpr);
+    if (!r.width || (c.width === w && c.height === h)) return; c.width = w; c.height = h;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = COLOR.ink; ctx.lineWidth = 2.6; };
+  medir(); requestAnimationFrame(medir); setTimeout(medir, 300); lienzoTactil(c);
   const pos = e => { const b = c.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
-  c.addEventListener("pointerdown", e => { drawing = true; last = pos(e); c.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.arc(last.x, last.y, 1.2, 0, 7); ctx.fillStyle = COLOR.ink; ctx.fill(); any = true; });
-  c.addEventListener("pointermove", e => { if (!drawing) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(last.x,last.y); ctx.lineTo(p.x,p.y); ctx.stroke(); last = p; });
+  c.addEventListener("pointerdown", e => { e.preventDefault(); if (!any) medir(); drawing = true; last = pos(e); try { c.setPointerCapture(e.pointerId); } catch(_){} ctx.beginPath(); ctx.arc(last.x, last.y, 1.2, 0, 7); ctx.fillStyle = COLOR.ink; ctx.fill(); any = true; });
+  c.addEventListener("pointermove", e => { if (!drawing) return; const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of (evs.length ? evs : [e])){ const p = pos(ev); ctx.beginPath(); ctx.moveTo(last.x,last.y); ctx.lineTo(p.x,p.y); ctx.stroke(); last = p; } });
   const end = () => drawing = false; c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
   $("#padClr").onclick = () => { ctx.clearRect(0,0,c.width,c.height); any = false; };
   $("#padOk").onclick = () => { if (!any){ toast("Dibuja la firma primero"); return; } const url = trimCanvas(c); closeSheet(); cb(url); };
@@ -1556,6 +1587,11 @@ function renderSettings(){
 /* ================= NOVEDADES POR VERSIÓN ================= */
 /* La primera entrada es la versión actual: se muestra una vez al abrir la app tras actualizar. */
 const NOVEDADES = [
+  { v: "Ver. 1.34.1", fecha: "04-12-2026", items: [
+    "Corrección de errores (bug fix) · iPhone, app web: arreglos en abrir PDF, firma y envío.",
+    "Abrir PDF: ahora abre siempre el archivo elegido.",
+    "Firma: el trazo ya no se corta.",
+    "Envío: si no se abre el menú, aparece un botón para enviar. Imágenes y PDF van en 2 pasos." ] },
   { v: "Ver. 1.34", fecha: "04-12-2026", items: [
     "Envío por WhatsApp: si marcas imágenes y PDF, se mandan en 2 pasos (primero el PDF y luego las imágenes), porque WhatsApp no acepta los dos juntos.",
     "Más check list: ahora reconoce los check list eléctrico-instrumentista y de operaciones (líneas punteadas, actividades sin número, encabezados sin raya).",
@@ -1604,8 +1640,10 @@ const NOVEDADES = [
 ];
 function htmlNovedad(n){ return `<div class="nov"><div class="row-sb"><b>${esc(n.v)}</b><span style="font-size:12px;color:var(--muted)">${esc(n.fecha)}</span></div><ul class="terms">${n.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>`; }
 const numVer = v => { const m = String(v||"").match(/(\d+)\.(\d+)/); return m ? +m[1]*1000 + +m[2] : 0; };
+const numVerP = v => { const m = String(v||"").match(/(\d+)\.(\d+)(?:\.(\d+))?/); return m ? (+m[1]*1000 + +m[2])*1000 + (+m[3]||0) : 0; };   // con parche (1.34.1)
+const conNovedad = v => NOVEDADES.some(n => n.v === v);   // versión con novedades propias (publicada al grupo)
 function novedadesDesde(previa){
-  const b = numVer(previa); const l = NOVEDADES.filter(n => numVer(n.v) > b);
+  const b = numVerP(previa); const l = NOVEDADES.filter(n => numVerP(n.v) > b);
   return l.length ? l : NOVEDADES.slice(0, 1);
 }
 function mostrarNovedades(todas){
@@ -1620,7 +1658,7 @@ function mostrarNovedades(todas){
 function revisarNovedades(){
   if (!terminosOk() || perfil.ultimaVer === VERSION_APP) return;
   // versiones de prueba (1.30.1, 1.30.2…): no repiten las novedades de la versión base
-  if (perfil.ultimaVer && numVer(perfil.ultimaVer) === numVer(VERSION_APP)){ perfil.ultimaVer = VERSION_APP; guardarPerfil(); return; }
+  if (perfil.ultimaVer && numVer(perfil.ultimaVer) === numVer(VERSION_APP) && !(conNovedad(VERSION_APP) && numVerP(VERSION_APP) > numVerP(perfil.ultimaVer))){ perfil.ultimaVer = VERSION_APP; guardarPerfil(); return; }
   setTimeout(() => mostrarNovedades(false), 400);
 }
 
