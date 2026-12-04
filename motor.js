@@ -138,11 +138,28 @@ function detectChecklist(words, W, H, lines, prev){
     const p0 = words.filter(w => /^\d{1,3}$/.test(w.t) && Math.abs(w.x0 - prev.geo.numX0) < 12 && w.y < hy - 12 && w.y > 8).sort((a,b)=>a.y-b.y)[0];
     if (p0 && ult && +p0.t > 1 && +p0.t - ult >= 1 && +p0.t - ult <= 2){ yIni = p0.y - 8; pre = true; }
   }
-  const stops = words.filter(w => w.y > hy+6 && (/^Nota:?$/i.test(w.t) || /^TOTAL$/i.test(w.t) || (/^\d\.\d$/.test(w.t) && w.x0 < W*0.12))).map(w => w.y - w.fh*0.6);
+  const stops = words.filter(w => w.y > hy+6 && ((/^Nota:?$/i.test(w.t) && w.x0 < W*0.25) || /^TOTAL$/i.test(w.t) || (/^\d\.\d$/.test(w.t) && w.x0 < W*0.12))).map(w => w.y - w.fh*0.6);
   const stopY = stops.length ? Math.min(...stops) : H - 40;
   const numX = geo ? geo.numX0 : null;
-  const nums = words.filter(w => /^\d{1,3}$/.test(w.t) && w.y > yIni+4 && w.y < stopY && (numX !== null ? Math.abs(w.x0 - numX) < 12 : w.x0 < W*0.13)).sort((a,b)=>a.y-b.y);
+  // columna "ítem" del encabezado: evita tomar números de otras columnas (p. ej. el "052" de "Feeder 052" en TAG)
+  const itemW = numX === null ? words.find(w => /^[ÍIíi]tem$/.test(w.t) && Math.abs(w.y - hy) < 14 && w.x0 < W*0.2) : null;
+  const enItem = w => itemW ? (w.x1 > itemW.x0 - 8 && w.x0 < itemW.x1 + 8) : w.x0 < W*0.13;
+  const nums = words.filter(w => /^\d{1,3}$/.test(w.t) && w.y > yIni+4 && w.y < stopY && (numX !== null ? Math.abs(w.x0 - numX) < 12 : enItem(w))).sort((a,b)=>a.y-b.y);
   if (!nums.length) return null;
+  // filas sin número en el formulario: tienen su "X" en Inspección/Prueba pero ningún ítem al lado
+  if (hdr.mode === "sincon"){
+    const tipoX = words.filter(w => /^Inspecci[oó]n$|^Prueba$/i.test(w.t)).map(cx);
+    if (tipoX.length){
+      const sn = [];
+      for (const x of words){
+        if (!/^X$/i.test(x.t) || x.y < nums[0].y - 2 || x.y > nums[nums.length-1].y + 30 || x.y >= stopY) continue;
+        if (!tipoX.some(c => Math.abs(cx(x) - c) < 12)) continue;
+        if (nums.some(n => Math.abs(n.y - x.y) < 7) || sn.some(s => Math.abs(s.y - x.y) < 7)) continue;
+        sn.push({ t: "s/n", y: x.y, x0: nums[0].x0, x1: nums[0].x1 });
+      }
+      if (sn.length){ nums.push(...sn); nums.sort((a,b)=>a.y-b.y); }
+    }
+  }
   const bodyWords = words.filter(w => w.y > yIni+2.5 && w.y < stopY);
   if (!geo){
     const cerca = w => Math.abs(w.y - hy) < 16;
@@ -186,7 +203,7 @@ function detectChecklist(words, W, H, lines, prev){
     if (xu.length >= 4){
       const colDeX = x => { const L = xu.filter(v => v <= x).pop(), R = xu.find(v => v > x); return (L !== undefined && R !== undefined) ? { L, R, cx: (L+R)/2 } : null; };
       const dW = words.find(w => /^Descripci/i.test(w.t) && Math.abs(w.y - hy) < 16 && w.x0 > W*0.2);
-      const dc = dW ? colDeX(cx(dW)) : null;
+      const dc = dW ? colDeX(cx(dW)) : colDeX((descLeft + descR) / 2);   // sin "Descripción" (p. ej. "Actividad"): la columna del texto
       if (dc){
         geo.descLeft = dc.L + 0.5; geo.descR = dc.R - 0.5;
         const cW = hdrW.find(w => /^Componente/i.test(w.t)) || hdrW.find(w => /^Equipo/i.test(w.t));
@@ -205,21 +222,40 @@ function detectChecklist(words, W, H, lines, prev){
     vistos[n.t] = (vistos[n.t] || 0) + 1;
     return { item: n.t, key: vistos[n.t] > 1 ? n.t + "_" + vistos[n.t] : n.t, y: n.y, top, bottom, numX1: n.x1 };
   });
-  const celda = (x, r, max) => { if (!lines.length) return null; const cb = cellBounds(lines, x, r.y); return (cb.top > -1e9 && cb.bot < 1e9 && cb.bot - cb.top < max) ? cb : null; };
-  for (const r of rows){ const b = celda((descLeft + descR)/2, r, 220); if (b){ r.top = b.top; r.bottom = b.bot; r.byLines = true; } }
+  // una celda válida contiene una sola fila (si las divisiones son punteadas solo se ve el borde del bloque)
+  const celda = (x, r, max) => { if (!lines.length) return null; const cb = cellBounds(lines, x, r.y);
+    if (!(cb.top > -1e9 && cb.bot < 1e9 && cb.bot - cb.top < max)) return null;
+    return rows.some(o => o !== r && o.y > cb.top + 1 && o.y < cb.bot - 1) ? null : cb; };
+  for (const r of rows){ const b = celda((descLeft + descR)/2, r, 220); if (b){ r.top = b.top; r.bottom = b.bot; r.byLines = true; continue; }
+    // divisiones punteadas: usar al menos el borde sólido que quede pegado a la fila (encabezado arriba, fin de bloque abajo)
+    if (!lines.length) continue;
+    const cb = cellBounds(lines, (descLeft + descR)/2, r.y);
+    if (cb.top > r.top - 60 && cb.top < r.y && !rows.some(o => o !== r && o.y > cb.top && o.y < r.y)) r.top = Math.max(r.top, cb.top);
+    if (cb.bot < r.bottom + 60 && cb.bot > r.y && !rows.some(o => o !== r && o.y < cb.bot && o.y > r.y)) r.bottom = Math.min(r.bottom, cb.bot); }
   const ordenar = ws => ws.sort((a,b)=> Math.abs(a.y-b.y) > 2 ? a.y-b.y : a.x0-b.x0).map(w=>w.t).join(" ");
   const textoCelda = (r, col, max) => { const cb = celda(col.cx, r, max) || { top: r.top, bot: r.bottom };
     return ordenar(bodyWords.filter(w => w.y > cb.top && w.y < cb.bot && cx(w) > col.L && cx(w) < col.R)).replace(/\s*\/\s*/g, " / ").replace(/- (?=[a-záéíóúñ])/g, "-").trim(); };
   for (const r of rows){
     const enDesc = bodyWords.filter(w => w.y >= r.top && w.y < r.bottom && cx(w) > descLeft && cx(w) < descR);
-    const esLinea = w => /^_{3,}$/.test(w.t);
-    r.desc = ordenar(enDesc.filter(w => !esLinea(w))).replace(/\s+:/g, ":");
-    // líneas en blanco "______" para anotar un valor (temperatura, corriente…)
+    const esLinea = w => /^_{3,}$/.test(w.t), pegada = w => /^[^_]+_{3,}$/.test(w.t);   // "______" o "Si______" / "Posición:____"
+    // líneas en blanco para anotar un valor (temperatura, corriente…) o para marcar una opción (Si / No, Realizado / No Realizado)
+    const lineas = []; let prevX = {};
+    enDesc.filter(w => esLinea(w) || pegada(w)).sort((a,b)=> Math.abs(a.y-b.y) > 2 ? a.y-b.y : a.x0-b.x0).forEach(w => {
+      const yk = Math.round(w.y), desde = prevX[yk] ?? -1e9;
+      if (pegada(w)){ const pre = w.t.match(/^[^_]+/)[0], k = (w.x1 - w.x0) / w.t.length;
+        lineas.push({ label: pre.replace(/:$/, "").trim(), x0: w.x0 + pre.length * k, x1: w.x1, y: w.y, ws: [w] }); }
+      else { const izq = enDesc.filter(o => !esLinea(o) && !pegada(o) && Math.abs(o.y - w.y) < 2 && o.x1 <= w.x0 + 1 && o.x0 >= desde - 1).sort((a,b)=>a.x0-b.x0);
+        lineas.push({ label: izq.map(o=>o.t).join(" ").replace(/:$/, "").trim(), x0: w.x0, x1: w.x1, y: w.y, ws: [w, ...izq] }); }
+      prevX[yk] = w.x1;
+    });
+    const OPC = /^(s[ií]|no|realizado|no realizado|cumple|no cumple)$/i, opc = lineas.filter(l => OPC.test(l.label));
+    const quitar = new Set(lineas.flatMap(l => opc.length >= 2 && opc.includes(l) ? l.ws : l.ws.filter(o => esLinea(o) || pegada(o))));
+    r.desc = ordenar(enDesc.filter(w => !quitar.has(w))).replace(/\s+:/g, ":").replace(/_{3,}/g, "").replace(/\s{2,}/g, " ").trim();
     const unidad = (/temperatur/i.test(r.desc) ? "°C" : /corriente|amper/i.test(r.desc) ? "A" : /tensi[oó]n|voltaj/i.test(r.desc) ? "V" : /vibraci/i.test(r.desc) ? "mm/s" : /aislaci|resistenc/i.test(r.desc) ? "MΩ" : /presi[oó]n/i.test(r.desc) ? "bar" : "");
-    enDesc.filter(esLinea).sort((a,b)=> Math.abs(a.y-b.y) > 2 ? a.y-b.y : a.x0-b.x0).forEach((ln, i) => {
-      const izq = enDesc.filter(w => !esLinea(w) && Math.abs(w.y - ln.y) < 2 && w.x1 <= ln.x0 + 1).sort((a,b)=>a.x0-b.x0);
-      const label = izq.map(w=>w.t).join(" ").replace(/:$/, "").trim() || ("Valor " + (i+1));
-      (r.medidas = r.medidas || []).push({ id: i, label: label.charAt(0).toUpperCase() + label.slice(1), x0: ln.x0, x1: ln.x1, y: ln.y, unidad });
+    if (opc.length >= 2) r.opciones = opc.map(l => ({ label: /^si$/i.test(l.label) ? "Sí" : l.label.charAt(0).toUpperCase() + l.label.slice(1).toLowerCase(), x0: l.x0, x1: l.x1, y: l.y }));
+    lineas.filter(l => !(opc.length >= 2 && opc.includes(l))).forEach((l, i) => {
+      const label = l.label || ("Valor " + (i+1));
+      (r.medidas = r.medidas || []).push({ id: i, label: label.charAt(0).toUpperCase() + label.slice(1), x0: l.x0, x1: l.x1, y: l.y, unidad });
     });
     r.comp = textoCelda(r, comp, 500);
     for (const e of extras){ const v = textoCelda(r, e, 600); if (v) (r.extra = r.extra || []).push({ t: e.titulo, v }); }
@@ -506,19 +542,29 @@ function detectRealizado(words, W){
   if (i < 0) return null;
   const rp = words[i], line = sameLine(words, rp.y, 3), fl = line.find(w => /^Firma:?$/i.test(w.t) && w.x0 > rp.x1);
   const us = line.filter(w => /^_{5,}$/.test(w.t)).sort((a,b)=>a.x0-b.x0);
-  const nomU = us.find(u => u.x0 > rp.x1 && (!fl || u.x1 < fl.x0));
-  if (!nomU || !fl) return null;
-  const firU = us.find(u => u.x0 > fl.x1) || { x0: fl.x1 + 10, x1: Math.min(W - 30, fl.x1 + 180) };
+  if (!fl) return null;
+  const por = words[i+1];
+  // sin raya: el espacio en blanco entre "Realizado Por:" y "Firma:"
+  const nomU = us.find(u => u.x0 > rp.x1 && u.x1 < fl.x0) || (fl.x0 - por.x1 > 40 ? { x0: por.x1 + 4, x1: fl.x0 - 8 } : null);
+  if (!nomU) return null;
+  const sig = line.filter(w => w.x0 > fl.x1 + 2).sort((a,b)=>a.x0-b.x0)[0];
+  const firU = us.find(u => u.x0 > fl.x1 && (!sig || u === sig)) || { x0: fl.x1 + 6, x1: Math.min(W - 30, sig ? sig.x0 - 8 : fl.x1 + 180) };
   return { rows: [{ y: rp.y - 1.5, item: "1" }], rowH: 12, nombre: { l: nomU.x0, r: nomU.x1 }, cargo: { l: 0, r: 0 }, firma: { l: firU.x0, r: firU.x1 } };
 }
 
 /* Campos "Etiqueta: ______" de cualquier formulario (Fecha, Turno, Nombre M/V, Supervisor…). Las firmas se manejan aparte. */
-function detectCampos(words, W, lines){
+function detectCampos(words, W, lines, amplio){   // amplio: check list (permite más espacio entre la etiqueta y su raya)
+  // "Fecha:_____Hora:_____" en una sola palabra → una por campo, repartiendo el ancho según los caracteres
+  words = words.flatMap(w => {
+    if (!/_{3,}[A-Za-zÁÉÍÓÚáéíóúñ]/.test(w.t)) return [w];
+    const partes = w.t.match(/[^_]*_+/g) || [w.t], k = (w.x1 - w.x0) / w.t.length; let i = 0;
+    return partes.map(p => { const o = Object.assign({}, w, { t: p, x0: w.x0 + i*k, x1: w.x0 + (i + p.length)*k }); i += p.length; return o; });
+  });
   const out = [], usados = new Set(), NO = /firma|realizado|^por$/i;
   const etiquetaIzq = (u) => {          // palabras a la izquierda en la misma línea, hasta un hueco grande u otro campo
     const izq = words.filter(w => Math.abs(w.y - u.y) < 3 && w.x1 <= u.x0 + 1 && !/_{3,}/.test(w.t)).sort((a,b)=>b.x0-a.x0);
     const ws = []; let x = u.x0;
-    for (const w of izq){ if (x - w.x1 > (ws.length ? 6 : 40)) break; ws.unshift(w); x = w.x0; if (/:$/.test(ws[0].t) && ws.length > 1 && /:$/.test(w.t)) break; }
+    for (const w of izq){ if (x - w.x1 > (ws.length ? 6 : amplio ? 60 : 40)) break; ws.unshift(w); x = w.x0; if (/:$/.test(ws[0].t) && ws.length > 1 && /:$/.test(w.t)) break; }
     return ws;
   };
   for (const u of words){
@@ -535,7 +581,25 @@ function detectCampos(words, W, lines){
     }
     label = label.replace(/:$/, "").replace(/\s+/g, " ").trim();
     if (!label || NO.test(label)) continue;
-    usados.add(u); out.push({ key: sinTilde(label).toLowerCase(), label, x0, x1: u.x1, y: u.y });
+    // la raya no pasa por encima de la palabra siguiente (el ancho que da el PDF a veces se pasa)
+    const sig = words.filter(w => Math.abs(w.y - u.y) < 3 && w.x0 > u.x0 + 4 && w.x0 < u.x1 && !/_{3,}/.test(w.t)).sort((a,b)=>a.x0-b.x0)[0];
+    usados.add(u); out.push({ key: sinTilde(label).toLowerCase(), label, x0, x1: sig ? sig.x0 - 4 : u.x1, y: u.y });
+  }
+  // campos sin raya: varias "Etiqueta:" en una misma línea con espacio en blanco entre ellas (Turno:   Fecha:   Hora:)
+  const lineas = [];
+  for (const w of words){ const l = lineas.find(l => Math.abs(l.y - w.y) < 2); if (l) l.ws.push(w); else lineas.push({ y: w.y, ws: [w] }); }
+  for (const l of lineas){
+    const ws = l.ws.sort((a,b)=>a.x0-b.x0);
+    if (ws.some(w => /_{3,}/.test(w.t))) continue;
+    const etqs = []; let cur = [];
+    for (const w of ws){ cur.push(w); if (/:$/.test(w.t)){ etqs.push(cur); cur = []; } }
+    if (etqs.length < 3 || cur.length) continue;                 // solo etiquetas (3 o más), nada más en la línea
+    etqs.forEach((e, k) => {
+      const label = e.map(w => w.t).join(" ").replace(/:$/, "").trim(), fin = e[e.length-1].x1;
+      const x1 = k < etqs.length - 1 ? etqs[k+1][0].x0 - 8 : W - 30;
+      if (NO.test(label) || x1 - fin < 25 || out.some(o => o.label === label && Math.abs(o.y - l.y) < 3)) return;
+      out.push({ key: sinTilde(label).toLowerCase(), label, x0: fin + 4, x1, y: l.y + 1, sinRaya: true });
+    });
   }
   // etiqueta con ":" cuya línea está un poco más abajo (p. ej. "Nombre M/V:" con la raya debajo)
   for (const w of words){
@@ -730,7 +794,7 @@ function inkImg(im, tw, th){
   im._sz[key] = out; return out;
 }
 function wrap(ctx, text, maxW){
-  const words = String(text).split(/\s+/).filter(Boolean), lines=[]; let cur="";
+  const words = String(text).split(/[ \t\n\r]+/).filter(Boolean), lines=[]; let cur="";
   for (const w of words){ const t = cur ? cur+" "+w : w; if (ctx.measureText(t).width > maxW && cur){ lines.push(cur); cur=w; } else cur=t; }
   if (cur) lines.push(cur); return lines;
 }
@@ -764,6 +828,7 @@ function drawAnnotations(ctx, P, s, guides, final){
         if (c.estado === "NR") drawX(ctx, cl.okc.x*s, r.y*s, sz*s, COLOR.red);
         continue;
       }
+      if (r.opciones && S.opcion && S.opcion[key] != null){ const o = r.opciones[S.opcion[key]]; if (o) drawCheck(ctx, ((o.x0 + o.x1)/2)*s, (o.y - 2.5)*s, 9*s, COLOR.blue); }
       if (r.medidas) r.medidas.forEach(m => { const v = S.medidas && S.medidas[key + "#" + m.id];
         if (v) fitText(ctx, v + (m.unidad && !/[a-z°Ω]/i.test(v) ? " " + m.unidad : ""), m.x0 + 1, m.y - 1.6, m.x1 - m.x0 + 12, s, 6.4, COLOR.blue, "left", true);
         else if (guides){ ctx.setLineDash([2,2]); ctx.strokeStyle="rgba(15,94,168,.45)"; ctx.lineWidth=1; ctx.strokeRect(m.x0*s, (m.y-5)*s, (m.x1-m.x0)*s, 8*s); ctx.setLineDash([]); } });

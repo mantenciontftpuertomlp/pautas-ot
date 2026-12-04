@@ -1,12 +1,13 @@
 {
- "version": "1.33",
- "apk": "apk/PautasOT_Ver1.33.apk",
+ "version": "1.34",
+ "apk": "apk/PautasOT_Ver1.34.apk",
  "notas": [
-  "Nuevo nombre: la app ahora se llama Pauta Digital.",
-  "Check list básico: se agrega visualización de llenado de check list básico (Sin defecto / Con defecto / N/A, observación en su columna, y \"Realizado por\" con tu nombre y firma).",
-  "Datos del formulario: completa Turno, Fecha, Hora, Nombre M/V y supervisores. La fecha y la hora se ponen solas.",
-  "Separación por equipo: las actividades del check list se agrupan por TAG, con su contador de avance.",
-  "Biblioteca: ahora se llama solo \"Biblioteca\" y guarda pautas, check list y formularios.",
-  "Términos de uso actualizados: se piden de nuevo al abrir."
+  "Envío por WhatsApp: si marcas imágenes y PDF, se mandan en 2 pasos (primero el PDF y luego las imágenes), porque WhatsApp no acepta los dos juntos.",
+  "Más check list: ahora reconoce los check list eléctrico-instrumentista y de operaciones (líneas punteadas, actividades sin número, encabezados sin raya).",
+  "Sí / No y Realizado / No realizado: botones para responder dentro de la actividad, y campo para anotar valores como la posición del tambor.",
+  "Fotos: hasta 30 por actividad en una fila que se desliza, con comentario en cualquier foto (sale en el Registro fotográfico).",
+  "Defectos: la nota de cada foto con defecto se puede editar desde la ventana del defecto.",
+  "N° de OT: se cambia tocando el lápiz ✎ de la cabecera o en el paso Datos.",
+  "Títulos largos: el nombre de la OT se desliza para leerlo completo."
  ]
 }

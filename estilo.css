@@ -292,3 +292,31 @@ label.acepto input{width:22px;height:22px;accent-color:var(--pri);flex:none}
 .grp b{font-size:17px;overflow-wrap:anywhere}
 .grp .gc{font-size:13px;font-weight:700;background:rgba(255,255,255,.18);padding:3px 9px;border-radius:10px;flex-shrink:0}
 .grp .gc.ok{background:#2E9E6A}
+
+.fnota{display:flex;gap:10px;align-items:stretch;margin-bottom:8px}
+.fnota img{width:64px;height:64px;object-fit:cover;border-radius:10px;flex-shrink:0;background:#E6ECEE}
+.fnota textarea{flex:1;min-height:64px}
+
+.fotos-act .fth{position:relative}
+.fotos-act .fth .nota{position:absolute;right:3px;bottom:3px;width:20px;height:20px;border-radius:50%;background:#075568;display:flex;align-items:center;justify-content:center}
+.fotos-act .fth .nota svg{width:12px;height:12px;fill:#fff}
+
+/* tira de fotos en una sola fila: se desliza hacia el lado; el botón de agregar queda siempre a la vista */
+.fotos-act{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding-bottom:2px}
+.fotos-act::-webkit-scrollbar{display:none}
+.fotos-act>*{flex-shrink:0}
+.fotos-act .fadd{position:sticky;right:0;background:#fff;box-shadow:-8px 0 8px -4px #fff,0 0 0 4px #fff}
+.it.def .fotos-act .fadd{background:#FFF8F3;box-shadow:-8px 0 8px -4px #FFF8F3,0 0 0 4px #FFF8F3}
+
+/* título de la cabecera deslizable cuando es largo */
+.bar .ttl{overflow:hidden}
+.bar .ttl .t{overflow-x:auto;text-overflow:clip;scrollbar-width:none;overscroll-behavior-x:contain}
+.bar .ttl .t::-webkit-scrollbar{display:none}
+.bar .ttl .t.largo{-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);mask-image:linear-gradient(90deg,#000 85%,transparent)}
+.bar .ttl .t.largo.fin{-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%);mask-image:linear-gradient(90deg,transparent,#000 12%)}
+.bar .ttl .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* opciones dentro de la actividad: Sí / No, Realizado / No realizado */
+.opc{display:flex;gap:8px;margin:2px 0 10px}
+.opc button{flex:1;min-height:44px;border:1.5px dashed #9FB7BF;border-radius:12px;background:#fff;color:#0B4F5E;font:inherit;font-weight:600}
+.opc button.on{border-style:solid;border-color:#075568;background:#E3F1F4}

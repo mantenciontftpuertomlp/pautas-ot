@@ -1,6 +1,6 @@
 "use strict";
 /* Pauta Digital — interfaz de la app (Ver. 1.25) */
-const VERSION_APP = "Ver. 1.33";
+const VERSION_APP = "Ver. 1.34";
 const URL_SITIO = "https://mantenciontftpuertomlp.github.io/pautas-ot/";
 const TERMINOS_VER = 4; // 4: Pauta Digital, check list y formularios (Ver. 1.33) · 2: internet para buscar actualizaciones (Ver. 1.30) · 3: biblioteca de pautas y manejo de la información
 
@@ -480,7 +480,7 @@ async function openOt(name){
     const isPauta = !esSAP && (/CHECK\s*-?\s*LIST/i.test(text) || !!headerSinCon(words, w) || !!headerOk(words, w) || /Indicar\s+Nro/i.test(text) || /PAUTA\s+DE\s+MANTENIMIENTO/i.test(text) || /ALCANCE\s+GENERAL|EJECUCI[OÓ]N\s+(INSPECCI|MANTENIMIENTO)|Descripci[oó]n\s+Actividades|OBSERVACIONES|CONTROL\s+DE\s+REVISIONES|Nombre\s+y\s+Apellido/i.test(text));
     const P = { n, w, h, isPauta, page };
     if (esSAP) operacionesOT(words).forEach(o => { if (!OPS.some(x => x.op === o.op)) OPS.push(o); });
-    if (isPauta){ const hl = await extractHLines(page); P.otBox = detectOtBox(words); const prevP = PAGES[PAGES.length-1]; P.checklist = detectChecklist(words, w, h, hl, prevP && prevP.isPauta && prevP.checklist ? prevP.checklist : null); P.epp = detectEPP(words, w, hl); P.obs = detectObs(words, w, hl); P.resp = detectResp(words, w) || detectRealizado(words, w); P.datos = detectCampos(words, w, hl).filter(d => !(P.checklist && P.checklist.rows.length && d.y > P.checklist.rows[0].top - 2 && d.y < P.checklist.rows[P.checklist.rows.length-1].bottom + 2));
+    if (isPauta){ const hl = await extractHLines(page); P.otBox = detectOtBox(words); const prevP = PAGES[PAGES.length-1]; P.checklist = detectChecklist(words, w, h, hl, prevP && prevP.isPauta && prevP.checklist ? prevP.checklist : null); P.epp = detectEPP(words, w, hl); P.obs = detectObs(words, w, hl); P.resp = detectResp(words, w) || detectRealizado(words, w); P.datos = detectCampos(words, w, hl, !!(P.checklist && P.checklist.mode === "sincon")).filter(d => !(d.sinRaya && !(P.checklist && P.checklist.mode === "sincon")) && !(P.checklist && P.checklist.rows.length && d.y > P.checklist.rows[0].top - 2 && d.y < P.checklist.rows[P.checklist.rows.length-1].bottom + 2));
       const excl = [];
       if (P.checklist) excl.push({ top: P.checklist.top, bottom: P.checklist.bottom });
       if (P.epp){ const ys = P.epp.rows.map(r=>r.y); excl.push({ top: Math.min(...ys) - 14, bottom: Math.max(...ys) + 6 }); }
@@ -551,15 +551,26 @@ async function openOt(name){
   undoStack = []; lastSnap = JSON.stringify(S);
   busy(false);
   $("#otTitle").textContent = META.equipo || META.desc || name.replace(/\.pdf$/i,"");
+  tituloLargo($("#otTitle"));
   if (GRUPOS.length > 1){ ACTIVO = null; persist(); show("scr-ot"); renderSelector(); }
   else activarGrupo(0);
   if (META.sola && !S.ot) setTimeout(() => pedirOt(), 350);
 }
 /* pauta sin OT (viene sola o desde la biblioteca): se le pone el número a mano */
-const subOt = extra => (S.ot ? "OT " + S.ot : META && META.sola ? "OT sin número ✎" : "OT") + " · " + extra;
+const subOt = extra => (S.ot ? "OT " + S.ot + " ✎" : META && META.sola ? "OT sin número ✎" : "OT ✎") + " · " + extra;   // ✎: se toca para cambiar el N° de OT
 function refrescarOt(){
   if (ACTIVO == null) renderSelector();
   else { $("#otSub").textContent = subOt(GRUPOS.length > 1 ? nombreGrupo(ACTIVO) : "Pauta"); renderStep(false); }
+}
+/* título largo en la cabecera: se puede deslizar con el dedo y, al abrir, se desliza solo una vez hasta el final y vuelve */
+function tituloLargo(el){
+  el.scrollLeft = 0; el.classList.remove("largo", "fin");
+  setTimeout(() => {
+    if (el.scrollWidth <= el.clientWidth + 2) return;
+    el.classList.add("largo");
+    el.onscroll = () => el.classList.toggle("fin", el.scrollLeft + el.clientWidth >= el.scrollWidth - 2);
+    setTimeout(() => { el.scrollTo({ left: el.scrollWidth, behavior: "smooth" }); setTimeout(() => el.scrollTo({ left: 0, behavior: "smooth" }), 2200); }, 900);
+  }, 60);
 }
 function pedirOt(){
   if (!S) return;
@@ -660,20 +671,23 @@ function footNext(label, fn, extra=""){
 const nextStep = () => { step = Math.min(STEPS.length-1, step+1); renderStep(); };
 
 /* --- Fotos por actividad (sin necesidad de defecto). Se guardan en IndexedDB, no en el estado de la OT --- */
-const FOTO_MAX = 4, FOTO_URL = {};
+const FOTO_AVISO = 10, FOTO_MAX = 30, FOTO_URL = {}, FOTO_AVISADO = new Set();   // hasta 30 fotos por actividad; aviso al pasar de 10
 /* cada foto puede ser "normal" o "con defecto" (con su observación), sin depender del orden */
 const infoFoto = id => ((S.fotoInfo || {})[id] || {});
-function setInfoFoto(id, inf){ S.fotoInfo = S.fotoInfo || {}; if (inf && inf.def) S.fotoInfo[id] = { def: true, obs: (inf.obs || "").trim() }; else delete S.fotoInfo[id]; }
+/* def: foto con defecto; obs: observación del defecto o comentario de una foto normal (ubicación, qué muestra) */
+function setInfoFoto(id, inf){ S.fotoInfo = S.fotoInfo || {}; const obs = ((inf && inf.obs) || "").trim();
+  if (inf && (inf.def || obs)) S.fotoInfo[id] = { def: !!inf.def, obs }; else delete S.fotoInfo[id]; }
 const fotosDef = key => fotosDe(key).filter(id => infoFoto(id).def);
 /* bloque Normal / Con defecto + observación (en el editor y al tocar una foto) */
+const PH_NORM = "Comentario (opcional): ubicación, qué muestra la foto…", PH_DEF = "Observación del defecto (ej.: sensor LT-2 con conector suelto)";
 function etiquetaHtml(inf){
   return `<div class="etq"><div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))">
     <button class="ok ${inf.def?"":"on"}" data-etq="0">Normal</button><button class="def ${inf.def?"on":""}" data-etq="1">Con defecto</button></div>
-    <div class="ta-wrap etq-obs" style="${inf.def?"":"display:none"}"><textarea id="etqObs" placeholder="Observación de esta foto (ej.: sensor LT-2 con conector suelto)">${esc(inf.obs||"")}</textarea>
+    <div class="ta-wrap etq-obs"><textarea id="etqObs" placeholder="${inf.def ? PH_DEF : PH_NORM}">${esc(inf.obs||"")}</textarea>
     ${NATIVO ? `<button class="mic" id="etqMic" aria-label="Dictar por voz"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>` : ""}</div></div>`;
 }
 function enlazarEtiqueta(inf){
-  $$("[data-etq]").forEach(b => b.onclick = () => { inf.def = b.dataset.etq === "1"; $$("[data-etq]").forEach(x => x.classList.toggle("on", x === b)); $(".etq-obs").style.display = inf.def ? "" : "none"; if (inf.def) setTimeout(() => { const t = $("#etqObs"); if (t) t.focus(); }, 50); });
+  $$("[data-etq]").forEach(b => b.onclick = () => { inf.def = b.dataset.etq === "1"; $$("[data-etq]").forEach(x => x.classList.toggle("on", x === b)); const t0 = $("#etqObs"); if (t0) t0.placeholder = inf.def ? PH_DEF : PH_NORM; if (inf.def) setTimeout(() => { const t = $("#etqObs"); if (t) t.focus(); }, 50); });
   const ta = $("#etqObs"); ta.oninput = () => inf.obs = ta.value;
   const mic = $("#etqMic"); if (mic) mic.onclick = () => { window.__dictado = t => { const base = ta.value.trim(); if (!base || /[.!?]$/.test(base)) t = t.charAt(0).toUpperCase() + t.slice(1); ta.value = (base ? base + " " : "") + t; inf.obs = ta.value; }; Android.dictar("etq"); };
 }
@@ -688,7 +702,7 @@ const fotosDe = key => ((S.fotosAct || {})[key] || []);
 function fotosActHtml(key){
   const ids = fotosDe(key);
   const fd = (S.checks[key] || {}).estado === "CD" && S.fotos[key];
-  return `<div class="fotos-act">${fd ? `<button class="fth fdef" data-det="${key}" aria-label="Foto del defecto"><img src="${S.fotos[key]}" alt=""><i>${((allRows().find(x => x.key === key) || {}).p || {checklist:{}}).checklist.mode === "ok" ? "Obs." : "Defecto"}</i></button>` : ""}${ids.map((id, i) => `<button class="fth ${infoFoto(id).def ? "fdef" : ""}" data-fver="${key}|${id}" aria-label="Ver foto ${i+1}"><img data-fid="${id}" alt="">${infoFoto(id).def ? "<i>Defecto</i>" : ""}</button>`).join("")}
+  return `<div class="fotos-act">${fd ? `<button class="fth fdef" data-det="${key}" aria-label="Foto del defecto"><img src="${S.fotos[key]}" alt=""><i>${((allRows().find(x => x.key === key) || {}).p || {checklist:{}}).checklist.mode === "ok" ? "Obs." : "Defecto"}</i></button>` : ""}${ids.map((id, i) => `<button class="fth ${infoFoto(id).def ? "fdef" : ""}" data-fver="${key}|${id}" aria-label="Ver foto ${i+1}"><img data-fid="${id}" alt="">${infoFoto(id).def ? "<i>Defecto</i>" : infoFoto(id).obs ? '<b class="nota" aria-label="Con comentario"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></b>' : ""}</button>`).join("")}
     ${ids.length < FOTO_MAX ? `<button class="fadd" data-fadd="${key}" aria-label="Agregar foto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>${ids.length ? "" : "<span>Foto</span>"}</button>` : ""}</div>`;
 }
 async function fotoBlob(id){ try { return await IDB.bibLeer("foto:" + id); } catch(e){ return null; } }
@@ -708,10 +722,11 @@ async function agregarFotoAct(key, foto, etq){
   try { await IDB.bibPoner("foto:" + id, b); } catch(e){ toast("No se pudo guardar la foto"); return; }
   S.fotosAct = S.fotosAct || {}; (S.fotosAct[key] = S.fotosAct[key] || []).push(id);
   FOTO_URL[id] = URL.createObjectURL(b);
+  if (etq && !etq.def) setInfoFoto(id, etq);   // comentario de foto normal
   if (etq && etq.def){ setInfoFoto(id, etq); if (actividadConDefecto(key)) toast("La actividad quedó \"Con defecto\""); changed(); return; }
   // solo se actualiza la fila de fotos de esa actividad (sin redibujar toda la lista)
   const add = document.querySelector(`[data-fadd="${CSS.escape(key)}"]`), tira = add && add.parentElement;
-  if (tira){ const t = document.createElement("div"); t.innerHTML = fotosActHtml(key); tira.replaceWith(t.firstElementChild); hidratarFotos(); changed(true, false); }
+  if (tira){ const t = document.createElement("div"); t.innerHTML = fotosActHtml(key); const nueva = t.firstElementChild; tira.replaceWith(nueva); nueva.scrollLeft = nueva.scrollWidth; hidratarFotos(); changed(true, false); }
   else changed();
 }
 function quitarFotoAct(key, id){
@@ -723,8 +738,20 @@ function quitarFotoAct(key, id){
 function borrarFotosOt(name){ IDB.bibQuitar("foto:" + name.replace(/[^\w.-]/g, "_").slice(0, 60) + ":"); }
 $("#stepBody").addEventListener("click", async e => {
   const ad = e.target.closest("[data-fadd]");
-  if (ad){ const key = ad.dataset.fadd; if (fotosDe(key).length >= FOTO_MAX){ toast("Máximo " + FOTO_MAX + " fotos por actividad"); return; }
-    pedirFoto((b, etq) => agregarFotoAct(key, b, etq), null, true); return; }
+  if (ad){ const key = ad.dataset.fadd, n = fotosDe(key).length;
+    if (n >= FOTO_MAX){ toast("Máximo " + FOTO_MAX + " fotos por actividad"); return; }
+    const pedir = () => pedirFoto((b, etq) => agregarFotoAct(key, b, etq), null, true);
+    if (n >= FOTO_AVISO && !FOTO_AVISADO.has(key)){
+      sheet(`<div class="grab"></div><h3>Ya van ${n} fotos en esta actividad</h3>
+        <div class="m" style="margin:-4px 0 14px">Puedes seguir agregando, hasta ${FOTO_MAX}. Con muchas fotos el PDF y el envío por WhatsApp quedan más pesados y pueden tardar más.</div>
+        <button class="btn big pri" id="fMas">Agregar otra foto</button><button class="btn big" data-close>Cancelar</button>`);
+      $("#fMas").onclick = () => { FOTO_AVISADO.add(key); closeSheet(); pedir(); };
+      return; }
+    pedir(); return; }
+  const op = e.target.closest("[data-opc]");
+  if (op){ const [key, j] = op.dataset.opc.split("|"); S.opcion = S.opcion || {};
+    if (S.opcion[key] === +j) delete S.opcion[key]; else S.opcion[key] = +j;
+    op.parentElement.querySelectorAll("button").forEach((x, k) => x.classList.toggle("on", S.opcion[key] === k)); changed(true, false); return; }
   const fv = e.target.closest("[data-fver]");
   if (fv){ const [key, id] = fv.dataset.fver.split("|"), url = await fotoUrl(id);
     const inf = Object.assign({ def: false, obs: "" }, infoFoto(id));
@@ -736,7 +763,7 @@ $("#stepBody").addEventListener("click", async e => {
     enlazarEtiqueta(inf);
     $("#fOk").onclick = () => { const antes = !!infoFoto(id).def; setInfoFoto(id, inf); closeSheet();
       if (inf.def && actividadConDefecto(key)) toast("La actividad quedó \"Con defecto\"");
-      if (antes !== !!inf.def || inf.def) changed(); };
+      changed(); };
     $("#fQuit").onclick = () => { closeSheet(); quitarFotoAct(key, id); };
     $("#fEdit").onclick = () => editarFoto(url, async b => {
       closeSheet();
@@ -836,8 +863,11 @@ function renderDatos(){
   allDatos().forEach(d => { if (S.datos[d.key] == null){ if (/^fecha$/.test(d.key)) S.datos[d.key] = hoyTxt(); else if (/^hora$/.test(d.key)) S.datos[d.key] = hh; } });
   $("#stepBody").innerHTML = `<div class="sec-t">Datos del formulario</div>
     <div class="m" style="margin:-4px 0 10px">Lo que quede vacío sale en blanco en la hoja.</div>
+    <label class="f" for="dtOt">N° de OT</label><input type="text" id="dtOt" inputmode="numeric" value="${esc(S.ot || "")}" placeholder="Ej: 5178409 (puede quedar en blanco)">
     ${allDatos().map(d => `<label class="f" for="dt_${esc(d.key)}">${esc(d.label)}</label><input type="text" id="dt_${esc(d.key)}" data-dato="${esc(d.key)}" value="${esc(S.datos[d.key] || "")}">`).join("")}`;
   $$("[data-dato]").forEach(i => i.oninput = () => { S.datos[i.dataset.dato] = i.value; changed(true, false); });
+  $("#dtOt").oninput = () => { const v = $("#dtOt").value.replace(/\D/g, ""); if ($("#dtOt").value !== v) $("#dtOt").value = v;
+    S.ot = v; META.ot = v; $("#otSub").textContent = subOt(GRUPOS.length > 1 ? nombreGrupo(ACTIVO) : "Pauta"); changed(true, false); };
   footNext("Siguiente", () => nextStep());
   changed(true, false);
 }
@@ -937,7 +967,8 @@ function renderAct(){
     return `<div class="it ${cls}">
       <div class="h"><span class="n">${esc(agrupado ? String(r.item).replace(/^0+(?=\d)/, "") : r.item)}</span><div style="display:flex;flex-direction:column;gap:2px"><span class="c">${esc(r.comp||"")}</span>${extraHtml(r, esComun)}<span class="d">${esc(r.desc||"")}</span></div></div>
       ${r.limite ? `<span class="x"><b>Límite aceptable:</b> ${esc(r.limite)}</span>` : ""}
-      ${r.medidas ? `<div class="medidas">${r.medidas.map(m => `<label class="med"><span>${esc(m.label)}</span><input type="text" inputmode="decimal" data-med="${key}#${m.id}" value="${esc((S.medidas||{})[key+"#"+m.id]||"")}" placeholder="—">${m.unidad ? `<em>${esc(m.unidad)}</em>` : ""}</label>`).join("")}</div>` : ""}
+      ${r.medidas ? `<div class="medidas">${r.medidas.map(m => `<label class="med"><span>${esc(m.label)}</span><input type="text" inputmode="${m.unidad || /^valor/i.test(m.label) ? "decimal" : "text"}" data-med="${key}#${m.id}" value="${esc((S.medidas||{})[key+"#"+m.id]||"")}" placeholder="—">${m.unidad ? `<em>${esc(m.unidad)}</em>` : ""}</label>`).join("")}</div>` : ""}
+      ${r.opciones ? `<div class="opc">${r.opciones.map((o, j) => `<button class="${(S.opcion||{})[key] === j ? "on" : ""}" data-opc="${key}|${j}">${esc(o.label)}</button>`).join("")}</div>` : ""}
       <div class="seg" style="grid-template-columns:repeat(${est.length},minmax(0,1fr))">${est.map(e => b("estado", e.k, e.label)).join("")}</div>
       ${sdHtml(allSD().filter(x => x.row === key))}
       ${det}
@@ -986,7 +1017,7 @@ function setCheck(key, g, k){
     const n = fotosDef(key).length;
     sheet(`<div class="grab"></div><h3>Fotos con defecto</h3><div class="m" style="margin-bottom:10px">Esta actividad tiene ${n} foto${n>1?"s":""} marcada${n>1?"s":""} con defecto.</div>
       <button class="btn big pri" id="avNorm">Marcar las fotos como normales y seguir</button><button class="btn big" data-close>Cancelar</button>`);
-    $("#avNorm").onclick = () => { fotosDef(key).forEach(id => setInfoFoto(id, null)); closeSheet(); setCheck(key, g, k); };
+    $("#avNorm").onclick = () => { fotosDef(key).forEach(id => setInfoFoto(id, { def: false, obs: infoFoto(id).obs })); closeSheet(); setCheck(key, g, k); };
     return;
   }
   c[g] = was === k ? null : k;
@@ -1000,6 +1031,7 @@ function openDefect(key){
   const row = allRows().find(x => x.key === key); if (!row) return;
   const c = S.checks[key] || (S.checks[key] = {});
   let txt = c.detalle || "", sub = c.sub || null, foto = S.fotos[key] || null, aviso = c.aviso || "";
+  const notas = {}; fotosDef(key).forEach(id => notas[id] = infoFoto(id).obs || "");   // notas de las fotos marcadas con defecto (editables aquí)
   const conAna = PAGES.some(p => p.fin && p.fin.ana);
   const chipOn = d => txt.toLowerCase().includes(d.toLowerCase());
   const draw = () => {
@@ -1007,9 +1039,11 @@ function openDefect(key){
       <div><div class="kick">Ítem ${esc(row.r.item)} · ${row.p.checklist.mode === "ok" ? "Con observación" : "Con defecto"}</div><h3>${row.p.checklist.mode === "ok" ? "¿Qué observaste?" : "¿Qué encontraste?"}</h3><div style="font-size:13px;color:var(--muted);margin-top:4px">${esc(row.r.comp ? row.r.comp + " — " : "")}${esc((row.r.desc||"").slice(0,90))}${(row.r.desc||"").length>90?"…":""}</div></div>
       <div><label class="f" style="margin-top:0">Frecuentes (toca para agregar)</label>
         <div class="chips">${perfil.defectos.map((d,i) => `<button class="chip def ${chipOn(d)?"on":""}" data-chip="${i}">${esc(d)}</button>`).join("")}</div></div>
-      <div><label class="f" for="detTxt">Detalle (va a ${row.p.checklist.mode === "ok" ? "Otras observaciones" : "3.4 Observaciones"})</label>
+      <div><label class="f" for="detTxt">Detalle (va a ${row.p.checklist.mode === "ok" ? "Otras observaciones" : row.p.checklist.obsCol ? "Observación de Defecto" : "3.4 Observaciones"})</label>
         <div class="ta-wrap"><textarea id="detTxt" placeholder="Describe el problema…">${esc(txt)}</textarea>
         ${NATIVO ? `<button class="mic" id="mic" aria-label="Dictar por voz"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>` : ""}</div></div>
+      ${Object.keys(notas).length ? `<div><label class="f" style="margin-top:0">${Object.keys(notas).length > 1 ? "Notas de las fotos con defecto" : "Nota de la foto con defecto"}</label>
+        ${Object.keys(notas).map(id => `<div class="fnota"><img data-fid="${esc(id)}" alt="Foto con defecto"><textarea data-nota="${esc(id)}" placeholder="Qué se ve en la foto…">${esc(notas[id])}</textarea></div>`).join("")}</div>` : ""}
       ${subCols(row.p).length ? `<div><label class="f" style="margin-top:0">${/subsecuente/i.test(row.p.checklist.subLabel) ? "¿Requiere aviso subsecuente?" : esc(row.p.checklist.subLabel)}</label>
         <div class="seg" style="grid-template-columns:repeat(${subCols(row.p).length},minmax(0,1fr))">${subCols(row.p).map(x => `<button class="${btnCls(x.k)} ${sub===x.k?"on":""}" data-sub="${x.k}">${esc(x.label)}</button>`).join("")}</div></div>` : ""}
       ${conAna && (sub === "SI" || !subCols(row.p).length) ? `<div><label class="f" style="margin-top:0" for="avisoTxt">N° aviso subsecuente${subCols(row.p).length ? "" : " (si lo generaste)"}</label>
@@ -1018,6 +1052,7 @@ function openDefect(key){
         true ? `<button class="btn dash" id="fotoBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Adjuntar foto del hallazgo</button>` : ""}
       <button class="btn pri big" id="detOk">${row.p.checklist.mode === "ok" ? "Guardar observación" : "Guardar defecto"}</button>`);
     const ta = $("#detTxt"); ta.oninput = () => { txt = ta.value; };
+    $$("[data-nota]").forEach(t => t.oninput = () => { notas[t.dataset.nota] = t.value; }); hidratarFotos();
     const av = $("#avisoTxt"); if (av) av.oninput = () => { aviso = av.value; };
     $$("[data-chip]").forEach(b => b.onclick = () => {
       const d = perfil.defectos[+b.dataset.chip];
@@ -1030,7 +1065,7 @@ function openDefect(key){
     const fb = $("#fotoBtn"); if (fb) fb.onclick = () => pedirFoto(async b => { foto = await blobToDataURL(b); draw(); }, draw);
     const fd = $("#fotoDel"); if (fd) fd.onclick = () => { foto = null; draw(); };
     const fe = $("#fotoEdit"); if (fe) fe.onclick = () => editarFoto(foto, async b => { foto = await blobToDataURL(b); draw(); }, draw);
-    $("#detOk").onclick = () => { c.estado = "CD"; c.detalle = txt.trim(); c.sub = sub; c.aviso = aviso.trim(); if (foto) S.fotos[key] = foto; else delete S.fotos[key]; closeSheet(); changed(); };
+    $("#detOk").onclick = () => { Object.keys(notas).forEach(id => setInfoFoto(id, { def: true, obs: notas[id] })); c.estado = "CD"; c.detalle = txt.trim(); c.sub = sub; c.aviso = aviso.trim(); if (foto) S.fotos[key] = foto; else delete S.fotos[key]; closeSheet(); changed(); };
   };
   draw();
 }
@@ -1158,7 +1193,7 @@ function renderEnviarUI(){
     <div class="selmsg" id="selMsg"></div>
     <div class="grid2"><button class="btn" id="pdfBtn">Guardar PDF</button><button class="btn" id="otro">Otro medio</button></div>`;
   const msgSel = () => { const s1 = selEnvio(), n = OUTS.length;
-    $("#selMsg").textContent = s1.img && s1.pdf ? `Se envían ${n} ${n>1?"imágenes":"imagen"} y además 1 PDF` : s1.img ? `Se envía${n>1?"n":""} ${n} ${n>1?"imágenes":"imagen"}` : "Se envía 1 PDF con todas las hojas y fotos"; };
+    $("#selMsg").textContent = s1.img && s1.pdf ? (NATIVO ? `Por WhatsApp va en 2 pasos: primero el PDF y luego ${n>1?`las ${n} imágenes`:"la imagen"}` : `Se envían ${n} ${n>1?"imágenes":"imagen"} y además 1 PDF`) : s1.img ? `Se envía${n>1?"n":""} ${n} ${n>1?"imágenes":"imagen"}` : "Se envía 1 PDF con todas las hojas y fotos"; };
   msgSel();
   $$("[data-sel]").forEach(b => b.onclick = () => {
     const s1 = Object.assign({}, selEnvio()), k = b.dataset.sel, otro = k === "img" ? "pdf" : "img";
@@ -1242,6 +1277,7 @@ async function fotoCanvas(key){
   return c;
 }
 /* hoja de hallazgo para una foto marcada con defecto (con su observación) */
+const ajustar = (ctx, t, w) => { if (ctx.measureText(t).width <= w) return t; while (t.length > 1 && ctx.measureText(t + "…").width > w) t = t.slice(0, -1); return t.trimEnd() + "…"; };
 async function hallazgoFotoCanvas(row, id, n){
   const b = await fotoBlob(id); const im = b ? await loadImg(URL.createObjectURL(b)) : null; if (!im) return null;
   const obs = infoFoto(id).obs || (S.checks[row.key] || {}).detalle || "";
@@ -1251,7 +1287,7 @@ async function hallazgoFotoCanvas(row, id, n){
   const head = 70 + lines.length * 38 + 24; c.width = W; c.height = head + ih;
   ctx.fillStyle = "#0D2C4F"; ctx.fillRect(0, 0, W, head);
   ctx.fillStyle = "#fff"; ctx.font = "bold 34px Arial"; ctx.textBaseline = "top";
-  ctx.fillText(`OT ${S.ot || "—"} · Hallazgo ítem ${row.r.item}${n ? " · foto " + n : ""}`, pad, 26);
+  ctx.fillText(ajustar(ctx, `${S.ot ? "OT " + S.ot + " · " : ""}Hallazgo${row.r.grupo ? " · " + row.r.grupo : ""} · ítem ${row.r.item}${n ? " · foto " + n : ""}`, W - pad*2), pad, 26);
   ctx.font = "30px Arial"; ctx.fillStyle = "#DCE6F2"; lines.forEach((l, i) => ctx.fillText(l, pad, 76 + i * 38));
   ctx.drawImage(im, 0, head, W, ih);
   return c;
@@ -1261,24 +1297,27 @@ async function hojasFotosAct(keysG){
   const lista = [];
   for (const row of allRows()){ if (!keysG.has(row.key)) continue; const ids = fotosDe(row.key);
     const norm = ids.filter(id => !infoFoto(id).def);
-    norm.forEach((id, i) => lista.push({ id, txt: `Ítem ${row.r.item}${row.r.comp ? " · " + row.r.comp : ""}${norm.length > 1 ? " · foto " + (i+1) : ""}` })); }
-  const hojas = [], W = 1240, pad = 36, head = 120, cw = (W - pad*3) / 2, ch = 640, capH = 64;
+    norm.forEach((id, i) => lista.push({ id, txt: `${row.r.grupo ? row.r.grupo + " · " : ""}Ítem ${row.r.item}${row.r.comp ? " · " + row.r.comp : ""}${norm.length > 1 ? " · foto\u00a0" + (i+1) : ""}`, nota: infoFoto(id).obs || "" })); }
+  const hojas = [], W = 1240, pad = 36, head = 120, cw = (W - pad*3) / 2, ch = 640, capH = 140;
   for (let h = 0; h < lista.length; h += 4){
     const grupo = lista.slice(h, h + 4), filas = Math.ceil(grupo.length / 2);
     const c = document.createElement("canvas"); c.width = W; c.height = head + pad + filas * (ch + capH + pad);
     const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, c.height);
     ctx.fillStyle = "#0D2C4F"; ctx.fillRect(0, 0, W, head); ctx.textBaseline = "top";
-    ctx.fillStyle = "#fff"; ctx.font = "bold 36px Arial"; ctx.fillText(`OT ${S.ot || "—"} · Registro fotográfico`, pad, 22);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 36px Arial"; ctx.fillText(`${S.ot ? "OT " + S.ot + " · " : ""}Registro fotográfico`, pad, 22);
     ctx.font = "26px Arial"; ctx.fillStyle = "#DCE6F2";
-    const sub = [GRUPOS.length > 1 ? nombreGrupo(ACTIVO) : (META.desc || META.equipo || ""), hoyTxt(), lista.length > 4 ? `hoja ${h/4 + 1} de ${Math.ceil(lista.length/4)}` : ""].filter(Boolean).join(" · ");
-    ctx.fillText(sub.slice(0, 80), pad, 72);
+    // el nombre se acorta con "…" para que siempre quepan la fecha y el número de hoja
+    const fin = [hoyTxt(), lista.length > 4 ? `hoja ${h/4 + 1} de ${Math.ceil(lista.length/4)}` : ""].filter(Boolean).join(" · ");
+    const nom = GRUPOS.length > 1 ? nombreGrupo(ACTIVO) : (META.desc || META.equipo || "");
+    ctx.fillText(nom ? ajustar(ctx, nom, W - pad*2 - ctx.measureText(" · " + fin).width) + " · " + fin : fin, pad, 72);
     for (let i = 0; i < grupo.length; i++){
       const x = pad + (i % 2) * (cw + pad), y = head + pad + Math.floor(i / 2) * (ch + capH + pad);
       ctx.fillStyle = "#F3F5F4"; ctx.fillRect(x, y, cw, ch);
       const b = await fotoBlob(grupo[i].id); const im = b ? await loadImg(URL.createObjectURL(b)) : null;
       if (im){ const k = Math.min(cw / im.naturalWidth, ch / im.naturalHeight), w = im.naturalWidth * k, hh = im.naturalHeight * k; ctx.drawImage(im, x + (cw - w)/2, y + (ch - hh)/2, w, hh); }
       ctx.fillStyle = "#1E1E1E"; ctx.font = "26px Arial";
-      const ln = wrap(ctx, grupo[i].txt, cw).slice(0, 2); ln.forEach((l, j) => ctx.fillText(l, x, y + ch + 8 + j * 30));
+      ctx.font = "bold 26px Arial"; const tl = wrap(ctx, grupo[i].txt, cw).slice(0, 2); tl.forEach((l, j) => ctx.fillText(l, x, y + ch + 8 + j * 32));
+      if (grupo[i].nota){ ctx.font = "24px Arial"; ctx.fillStyle = "#3B4A50"; wrap(ctx, grupo[i].nota, cw).slice(0, tl.length > 1 ? 2 : 3).forEach((l, j) => ctx.fillText(l, x, y + ch + 10 + tl.length * 32 + j * 30)); }
     }
     hojas.push(c);
   }
@@ -1330,8 +1369,19 @@ function selEnvio(){
 function baseArchivo(){
   return textoEnvio().replace(/[\\/:*?"<>|#%&{}$!'@+`=]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 90).trim() || "OT";
 }
-async function compartir(modo){
-  const sel = selEnvio();
+/* WhatsApp no acepta imágenes y PDF en un mismo envío (llega solo el texto): se manda en dos pasos */
+async function compartir(modo, solo){
+  const sel = solo ? { img: solo === "img", pdf: solo === "pdf" } : selEnvio();
+  if (!solo && NATIVO && modo === "whatsapp" && sel.img && sel.pdf){
+    await compartir(modo, "pdf");
+    const n = OUTS.length;
+    sheet(`<div class="grab"></div><h3>Paso 2 de 2</h3>
+      <div class="m" style="margin:-4px 0 14px">Ya se mandó el PDF. Ahora envía ${n > 1 ? `las ${n} imágenes` : "la imagen"} al mismo chat.</div>
+      <button class="btn big pri" id="paso2">Enviar ${n > 1 ? "imágenes" : "imagen"}</button>
+      <button class="btn big" data-close>Ahora no</button>`);
+    $("#paso2").onclick = () => { closeSheet(); compartir(modo, "img"); };
+    return;
+  }
   busy(true, sel.pdf ? "Creando PDF…" : "Preparando…");
   try {
     const items = (sel.img ? OUTS.map(o => ({ blob: o.blob, name: o.name, mime: "image/jpeg" })) : [])
@@ -1506,6 +1556,14 @@ function renderSettings(){
 /* ================= NOVEDADES POR VERSIÓN ================= */
 /* La primera entrada es la versión actual: se muestra una vez al abrir la app tras actualizar. */
 const NOVEDADES = [
+  { v: "Ver. 1.34", fecha: "04-12-2026", items: [
+    "Envío por WhatsApp: si marcas imágenes y PDF, se mandan en 2 pasos (primero el PDF y luego las imágenes), porque WhatsApp no acepta los dos juntos.",
+    "Más check list: ahora reconoce los check list eléctrico-instrumentista y de operaciones (líneas punteadas, actividades sin número, encabezados sin raya).",
+    "Sí / No y Realizado / No realizado: botones para responder dentro de la actividad, y campo para anotar valores como la posición del tambor.",
+    "Fotos: hasta 30 por actividad en una fila que se desliza, con comentario en cualquier foto (sale en el Registro fotográfico).",
+    "Defectos: la nota de cada foto con defecto se puede editar desde la ventana del defecto.",
+    "N° de OT: se cambia tocando el lápiz ✎ de la cabecera o en el paso Datos.",
+    "Títulos largos: el nombre de la OT se desliza para leerlo completo." ] },
   { v: "Ver. 1.33", fecha: "27-11-2026", items: [
     "Nuevo nombre: la app ahora se llama Pauta Digital.",
     "Check list básico: se agrega visualización de llenado de check list básico (Sin defecto / Con defecto / N/A, observación en su columna, y \"Realizado por\" con tu nombre y firma).",
